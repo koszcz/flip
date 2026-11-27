@@ -1,0 +1,223 @@
+import AppKit
+
+/// One row in the switcher: a window.
+/// A Herdr window shows its instance name ("emr", "hollow", "dot")
+/// and the most pressing status of the agents in its folders.
+struct Item {
+    let title: String
+    let detail: String
+    let icon: NSImage?
+    let badge: String?
+    let badgeColor: NSColor
+    let window: WindowRef
+
+    var searchText: String { "\(title) \(detail) \(badge ?? "")" }
+
+    init(window: WindowRef, herdr: HerdrInstance?, agents: [Agent]) {
+        self.window = window
+        icon = window.app.icon
+        if let herdr {
+            title = herdr.name
+            detail = "Herdr"
+            badge = herdr.status(of: agents)
+        } else {
+            title = window.title
+            detail = window.app.localizedName ?? ""
+            badge = window.minimized ? "minimized" : (window.app.isHidden ? "hidden" : nil)
+        }
+        switch badge {
+        case "blocked": badgeColor = .systemOrange
+        case "done": badgeColor = .systemGreen
+        case "working": badgeColor = .systemBlue
+        default: badgeColor = .secondaryLabelColor
+        }
+    }
+}
+
+/// A floating panel that never takes the keyboard. Flip reads keys through its event tap.
+final class SwitcherPanel: NSPanel {
+    let list = ListView()
+
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 640, height: 200),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+        level = .popUpMenu
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        isFloatingPanel = true
+        collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+
+        let background = NSVisualEffectView()
+        background.material = .hudWindow
+        background.blendingMode = .behindWindow
+        background.state = .active
+        background.appearance = NSAppearance(named: .vibrantDark)
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 14
+        background.layer?.masksToBounds = true
+        list.autoresizingMask = [.width, .height]
+        background.addSubview(list)
+        contentView = background
+    }
+
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+
+    private var topEdge: CGFloat = 0
+
+    /// Centers the panel on the screen under the mouse, a little above the middle.
+    func present() {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        guard let area = screen?.visibleFrame else { return }
+        let width = min(720, area.width - 80)
+        let height = list.preferredHeight
+        topEdge = area.midY + height / 2 + area.height * 0.1
+        topEdge = min(topEdge, area.maxY - 20)
+        setFrame(NSRect(x: area.midX - width / 2, y: topEdge - height, width: width, height: height), display: true)
+        orderFrontRegardless()
+    }
+
+    /// Keeps the top edge in place while the list grows or shrinks.
+    func fitHeight() {
+        guard isVisible else { return }
+        let height = list.preferredHeight
+        setFrame(NSRect(x: frame.minX, y: topEdge - height, width: frame.width, height: height), display: true)
+    }
+}
+
+final class ListView: NSView {
+    var items: [Item] = [] { didSet { needsDisplay = true } }
+    var selected = 0 { didSet { scrollToSelection(); needsDisplay = true } }
+    var query = "" { didSet { needsDisplay = true } }
+    var sticky = false { didSet { needsDisplay = true } }
+    var onClick: ((Int) -> Void)?
+
+    private let rowHeight: CGFloat = 38
+    private let headerHeight: CGFloat = 46
+    private let padding: CGFloat = 8
+    private let maxRows = 12
+    private var top = 0
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var visibleRows: Int { max(1, min(items.count, maxRows)) }
+
+    var preferredHeight: CGFloat { headerHeight + CGFloat(visibleRows) * rowHeight + padding * 2 }
+
+    private func scrollToSelection() {
+        let rows = visibleRows
+        if selected < top { top = selected }
+        if selected >= top + rows { top = selected - rows + 1 }
+        top = max(0, min(top, max(0, items.count - rows)))
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        let row = Int((point.y - headerHeight - padding) / rowHeight)
+        let index = top + row
+        guard point.y > headerHeight + padding, row >= 0, row < visibleRows, index < items.count else { return }
+        onClick?(index)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        drawHeader()
+        NSColor.separatorColor.setFill()
+        NSRect(x: 0, y: headerHeight - 1, width: bounds.width, height: 1).fill()
+
+        if items.isEmpty {
+            let text = query.isEmpty ? "No windows" : "No matches"
+            draw(text, font: .systemFont(ofSize: 14), color: .secondaryLabelColor,
+                 in: NSRect(x: 18, y: headerHeight + padding + 10, width: bounds.width - 36, height: 20))
+            return
+        }
+
+        for row in 0..<visibleRows {
+            let index = top + row
+            guard index < items.count else { break }
+            let rect = NSRect(x: padding, y: headerHeight + padding + CGFloat(row) * rowHeight,
+                              width: bounds.width - padding * 2, height: rowHeight)
+            drawRow(items[index], number: index < 9 ? index + 1 : nil, in: rect, selected: index == selected)
+        }
+
+        if items.count > visibleRows {
+            let more = "\(top + 1)–\(top + visibleRows) of \(items.count)"
+            draw(more, font: .systemFont(ofSize: 10), color: .tertiaryLabelColor,
+                 in: NSRect(x: bounds.width - 120, y: bounds.height - 12, width: 108, height: 12), alignment: .right)
+        }
+    }
+
+    private func drawHeader() {
+        let hint = sticky ? "↩ switch   esc cancel" : "⌘1–9 pick   ⌘Q quit app   release ⌘ to switch"
+        let hintWidth: CGFloat = 300
+        draw(hint, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor,
+             in: NSRect(x: bounds.width - hintWidth - 18, y: 16, width: hintWidth, height: 16), alignment: .right)
+
+        if let glass = NSImage(systemSymbolName: "magnifyingglass", accessibilityDescription: nil) {
+            let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+                .applying(.init(paletteColors: [.secondaryLabelColor]))
+            glass.withSymbolConfiguration(config)?.draw(in: NSRect(x: 18, y: 15, width: 16, height: 16))
+        }
+        let text = query.isEmpty ? "Type to filter" : query
+        draw(text, font: .systemFont(ofSize: 17, weight: query.isEmpty ? .regular : .medium),
+             color: query.isEmpty ? .secondaryLabelColor : .labelColor,
+             in: NSRect(x: 44, y: 12, width: bounds.width - hintWidth - 80, height: 24))
+    }
+
+    /// `number` is the Command+number key that picks the row: 1 to 9 for the first nine rows.
+    private func drawRow(_ item: Item, number: Int?, in rect: NSRect, selected: Bool) {
+        if selected {
+            NSColor.controlAccentColor.withAlphaComponent(0.85).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 8, yRadius: 8).fill()
+        }
+        let numberWidth: CGFloat = 16
+        if let number {
+            draw(String(number), font: .monospacedDigitSystemFont(ofSize: 12, weight: .medium),
+                 color: selected ? .white.withAlphaComponent(0.8) : .tertiaryLabelColor,
+                 in: NSRect(x: rect.minX + 8, y: rect.midY - 8, width: numberWidth, height: 16), alignment: .center)
+        }
+        let iconX = rect.minX + 8 + numberWidth + 6
+        let iconSize: CGFloat = 24
+        item.icon?.draw(in: NSRect(x: iconX, y: rect.midY - iconSize / 2, width: iconSize, height: iconSize))
+
+        var right = rect.maxX - 12
+        let detailFont = NSFont.systemFont(ofSize: 12)
+        let detailColor: NSColor = selected ? .white.withAlphaComponent(0.8) : .secondaryLabelColor
+        let detailWidth = min(measure(item.detail, font: detailFont), rect.width * 0.35)
+        if detailWidth > 0 {
+            draw(item.detail, font: detailFont, color: detailColor,
+                 in: NSRect(x: right - detailWidth, y: rect.midY - 8, width: detailWidth, height: 16), alignment: .right)
+            right -= detailWidth + 10
+        }
+
+        if let badge = item.badge {
+            let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
+            let width = measure(badge, font: font) + 14
+            let pill = NSRect(x: right - width, y: rect.midY - 9, width: width, height: 18)
+            (selected ? NSColor.white.withAlphaComponent(0.25) : item.badgeColor.withAlphaComponent(0.22)).setFill()
+            NSBezierPath(roundedRect: pill, xRadius: 9, yRadius: 9).fill()
+            draw(badge, font: font, color: selected ? .white : item.badgeColor,
+                 in: pill.insetBy(dx: 7, dy: 2), alignment: .center)
+            right -= width + 10
+        }
+
+        let titleX = iconX + iconSize + 12
+        draw(item.title, font: .systemFont(ofSize: 14), color: selected ? .white : .labelColor,
+             in: NSRect(x: titleX, y: rect.midY - 9, width: max(0, right - titleX), height: 18))
+    }
+
+    private func measure(_ text: String, font: NSFont) -> CGFloat {
+        ceil((text as NSString).size(withAttributes: [.font: font]).width)
+    }
+
+    private func draw(_ text: String, font: NSFont, color: NSColor, in rect: NSRect, alignment: NSTextAlignment = .left) {
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        style.alignment = alignment
+        (text as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine],
+                                attributes: [.font: font, .foregroundColor: color, .paragraphStyle: style])
+    }
+}
