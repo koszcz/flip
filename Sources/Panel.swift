@@ -15,7 +15,7 @@ struct Item {
 
     init(window: WindowRef, herdr: HerdrInstance?, agents: [Agent]) {
         self.window = window
-        icon = window.app.icon
+        icon = herdr.flatMap { Herdr.icon(named: $0.name) } ?? window.app.icon
         if let herdr {
             title = herdr.name
             detail = "Herdr"

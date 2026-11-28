@@ -43,6 +43,20 @@ enum Herdr {
         return list.terminals.filter { $0.state == "live" && $0.agent != nil }
     }
 
+    private static var icons: [String: NSImage?] = [:]
+
+    /// Where you keep your own icons, one <name>.svg for each instance.
+    static let iconsFolder = Shell.home + "/.config/flip/icons"
+
+    /// The instance's own icon, <name>.svg in the icons folder, or nil to use Herdr's.
+    /// Flip reads each icon once, so restart Flip after you change one.
+    static func icon(named name: String) -> NSImage? {
+        if let cached = icons[name] { return cached }
+        let image = NSImage(contentsOfFile: "\(iconsFolder)/\(name).svg")
+        icons[name] = image
+        return image
+    }
+
     private static var cache: [pid_t: HerdrInstance] = [:]
     private static let lock = NSLock()
 
