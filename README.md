@@ -116,3 +116,7 @@ Flip gives [Herdr](https://herdr.dev) windows a more useful row. You do not need
 | `tools/make-screenshot.sh` | Draws `docs/screenshot.png` |
 
 The screenshot is drawn by Flip's own list view with sample windows, not captured from a screen. Run `tools/make-screenshot.sh` after you change how the list looks.
+
+## License
+
+Flip is free to use, change and share under the [MIT License](LICENSE).
