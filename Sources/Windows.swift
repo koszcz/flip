@@ -49,6 +49,33 @@ enum Private {
         _ = setHotKeyEnabled(2, enabled)
     }
 
+    private typealias CreateWithToken = @convention(c) (CFData) -> Unmanaged<AXUIElement>?
+    private static let createWithToken = symbol(rtldDefault, "_AXUIElementCreateWithRemoteToken", as: CreateWithToken.self)
+
+    /// Finds an app's windows by trying each accessibility element number in turn.
+    /// Unlike the windows attribute, this also finds windows on other Spaces,
+    /// such as full-screen windows. It stops once it has found every wanted window,
+    /// or when the time runs out. `complete` is false when it ran out of time.
+    static func windows(pid: pid_t, wanted: Set<CGWindowID>, timeout: TimeInterval = 0.1)
+        -> (found: [AXUIElement], complete: Bool) {
+        guard let createWithToken, !wanted.isEmpty else { return ([], false) }
+        var token = Data(count: 20)
+        withUnsafeBytes(of: pid) { token.replaceSubrange(0..<4, with: $0) }
+        withUnsafeBytes(of: Int32(0)) { token.replaceSubrange(4..<8, with: $0) }
+        withUnsafeBytes(of: Int32(0x636f636f)) { token.replaceSubrange(8..<12, with: $0) }
+        let deadline = Date().addingTimeInterval(timeout)
+        var missing = wanted
+        var found: [AXUIElement] = []
+        for elementID: UInt64 in 0..<1000 where !missing.isEmpty {
+            if Date() > deadline { return (found, false) }
+            withUnsafeBytes(of: elementID) { token.replaceSubrange(12..<20, with: $0) }
+            guard let element = createWithToken(token as CFData)?.takeRetainedValue() else { continue }
+            let id = windowID(element)
+            if missing.remove(id) != nil { found.append(element) }
+        }
+        return (found, true)
+    }
+
     static func windowID(_ element: AXUIElement) -> CGWindowID {
         var id: CGWindowID = 0
         guard let getWindow, getWindow(element, &id) == .success else { return 0 }
@@ -97,8 +124,18 @@ enum Windows {
     }
 
     static func windows(of app: NSRunningApplication) -> [WindowRef] {
-        let axApp = AXUIElementCreateApplication(app.processIdentifier)
-        guard let elements: [AXUIElement] = axValue(axApp, kAXWindowsAttribute) else { return [] }
+        let pid = app.processIdentifier
+        let axApp = AXUIElementCreateApplication(pid)
+        var elements: [AXUIElement] = axValue(axApp, kAXWindowsAttribute) ?? []
+        // The windows attribute leaves out windows on other Spaces, such as full-screen ones.
+        let missing = offscreenWindows(pid: pid).subtracting(elements.map(Private.windowID))
+        if !missing.isEmpty {
+            let search = Private.windows(pid: pid, wanted: missing)
+            elements += search.found
+            if search.complete {
+                notWindows.add(pid: pid, ids: missing.subtracting(search.found.map(Private.windowID)))
+            }
+        }
         return elements.compactMap { element in
             let subrole: String = axValue(element, kAXSubroleAttribute) ?? ""
             guard subrole == kAXStandardWindowSubrole || subrole == kAXDialogSubrole else { return nil }
@@ -110,6 +147,45 @@ enum Windows {
                 title: title.isEmpty ? (app.localizedName ?? "Untitled") : title,
                 minimized: axValue(element, kAXMinimizedAttribute) ?? false
             )
+        }
+    }
+
+    /// Off-screen windows that might be app windows on another Space.
+    /// Leaves out small ones and those an earlier search found to be no app window.
+    private static func offscreenWindows(pid: pid_t) -> Set<CGWindowID> {
+        guard let info = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        else { return [] }
+        var ids: Set<CGWindowID> = []
+        for entry in info {
+            guard (entry[kCGWindowOwnerPID as String] as? pid_t) == pid,
+                  (entry[kCGWindowLayer as String] as? Int) == 0,
+                  (entry[kCGWindowIsOnscreen as String] as? Bool) != true,
+                  let id = entry[kCGWindowNumber as String] as? CGWindowID,
+                  let boundsInfo = entry[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: boundsInfo),
+                  bounds.width >= 100, bounds.height >= 100
+            else { continue }
+            ids.insert(id)
+        }
+        return ids.subtracting(notWindows.ids(pid: pid))
+    }
+
+    /// Off-screen window numbers that turned out not to be app windows, so Flip skips the search next time.
+    private static let notWindows = NotWindows()
+
+    private final class NotWindows: @unchecked Sendable {
+        private var byPID: [pid_t: Set<CGWindowID>] = [:]
+        private let lock = NSLock()
+
+        func ids(pid: pid_t) -> Set<CGWindowID> {
+            lock.lock(); defer { lock.unlock() }
+            return byPID[pid] ?? []
+        }
+
+        func add(pid: pid_t, ids: Set<CGWindowID>) {
+            guard !ids.isEmpty else { return }
+            lock.lock(); defer { lock.unlock() }
+            byPID[pid, default: []].formUnion(ids)
         }
     }
 
