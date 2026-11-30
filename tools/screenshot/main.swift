@@ -9,8 +9,7 @@ import AppKit
 
 extension Item {
     init(title: String, detail: String, icon: NSImage?, badge: String? = nil, badgeColor: NSColor = .secondaryLabelColor) {
-        self.title = title
-        self.detail = detail
+        (self.title, self.detail) = Item.labels(app: detail, window: title)
         self.icon = icon
         self.badge = badge
         self.badgeColor = badgeColor

@@ -1,7 +1,8 @@
 import AppKit
 
 /// One row in the switcher: a window.
-/// A Herdr window shows its instance name ("emr", "hollow", "dot")
+/// The app name is the main label. The window title comes second.
+/// A Herdr window shows its instance name ("emr", "hollow", "dot") as the window title,
 /// and the most pressing status of the agents in its folders.
 struct Item {
     let title: String
@@ -17,12 +18,10 @@ struct Item {
         self.window = window
         icon = herdr.flatMap { Herdr.icon(named: $0.name) } ?? window.app.icon
         if let herdr {
-            title = herdr.name
-            detail = "Herdr"
+            (title, detail) = Item.labels(app: "Herdr", window: herdr.name)
             badge = herdr.status(of: agents)
         } else {
-            title = window.title
-            detail = window.app.localizedName ?? ""
+            (title, detail) = Item.labels(app: window.app.localizedName ?? "", window: window.title)
             badge = window.minimized ? "minimized" : (window.app.isHidden ? "hidden" : nil)
         }
         switch badge {
@@ -31,6 +30,14 @@ struct Item {
         case "working": badgeColor = .systemBlue
         default: badgeColor = .secondaryLabelColor
         }
+    }
+
+    /// The row labels: the app name as the title and the window title as the detail.
+    /// When the app has no name, the window title becomes the title.
+    /// When the window title only repeats the app name, the detail stays empty.
+    static func labels(app: String, window: String) -> (title: String, detail: String) {
+        if app.isEmpty { return (window, "") }
+        return (app, window == app ? "" : window)
     }
 }
 
@@ -186,7 +193,7 @@ final class ListView: NSView {
         var right = rect.maxX - 12
         let detailFont = NSFont.systemFont(ofSize: 12)
         let detailColor: NSColor = selected ? .white.withAlphaComponent(0.8) : .secondaryLabelColor
-        let detailWidth = min(measure(item.detail, font: detailFont), rect.width * 0.35)
+        let detailWidth = min(measure(item.detail, font: detailFont), rect.width * 0.6)
         if detailWidth > 0 {
             draw(item.detail, font: detailFont, color: detailColor,
                  in: NSRect(x: right - detailWidth, y: rect.midY - 8, width: detailWidth, height: 16), alignment: .right)

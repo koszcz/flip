@@ -85,7 +85,7 @@ git pull
 
 Flip gives [Herdr](https://herdr.dev) windows a more useful row. You do not need Herdr to use Flip.
 
-- **Name.** The row shows the name of the Herdr instance, not the window title. If an alias in `~/.zshrc` opens the instance, such as `alias dot="herdr-instance dotfiles"`, the row shows the alias.
+- **Name.** The row shows "Herdr" as its main label, with the name of the Herdr instance beside it instead of the window title. If an alias in `~/.zshrc` opens the instance, such as `alias dot="herdr-instance dotfiles"`, the row shows the alias.
 - **Status.** A badge shows the most pressing status of the instance's agents: blocked, then done, then working. Flip reads the agents from `~/.local/bin/hc ls --json`. When the instance has a `folders.json`, Flip counts only the agents in those folders.
 - **Icon.** To give an instance its own icon, save an SVG file as `~/.config/flip/icons/<name>.svg`, where `<name>` is the name the row shows. Restart Flip after you add or change an icon. Without the file, the row shows Herdr's icon.
 
