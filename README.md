@@ -5,6 +5,7 @@ Flip is a light window switcher for macOS. It replaces Command+Tab and lists win
 ![The Flip switcher: a search field above a numbered list of windows, each with its app icon and app name](docs/screenshot.png)
 
 - **Windows, front to back.** Every window has its own row. Minimized and hidden windows come last.
+- **Pinned apps.** Pin the apps you use most. They stay at the top, so each one keeps its number.
 - **Type to filter.** A few letters of the window title or app name narrow the list.
 - **Small.** About 1,000 lines of Swift in one menu bar app. It has no settings and no dependencies.
 - **Herdr status.** A [Herdr](https://herdr.dev) window shows whether its coding agents are blocked, done or working.
@@ -19,6 +20,7 @@ Hold Command and press Tab to open the switcher. Keep Command down while you use
 | Shift+Tab, Up or Left | Moves to the previous window |
 | Release Command | Switches to the selected window |
 | 1 to 9 | Switches to the window with that number |
+| P | Pins the selected app, or unpins it. See [Pin apps](#pin-apps) |
 | Q | Quits the selected window's app and keeps the switcher open |
 | Escape | Closes the switcher without switching |
 
@@ -34,6 +36,22 @@ Type a letter while the switcher is open. The switcher then stays open after you
 | Delete | Removes the last letter |
 | Return | Switches to the selected window |
 | Escape | Closes the switcher without switching |
+
+## Pin apps
+
+Pin an app to give it a fixed place at the top of the list. The first app you pin is always Command+1, the second is always Command+2, and so on.
+
+1. Open the switcher and select a window of the app.
+2. Keep Command down and press P.
+
+The app moves to the top, above a line that sets the pinned apps apart. Press Command+P on it again to unpin it.
+
+- **Each pinned row shows the app's front window.** The app's other windows stay in the list below the line.
+- **A pinned app without a window keeps its row.** The row says "not running" or "no windows". Choose it to open the app.
+- **Herdr windows are pinned by instance.** Pin "emr" and "dot" separately. Flip opens a closed instance with `~/.local/bin/herdr-instance <name>`.
+- **Typing a filter sorts by match.** The numbers then follow the filtered list, not the pins.
+
+Flip keeps the pins in its user defaults. To remove them all, quit Flip and run `defaults delete local.dotfiles.flip pinned`.
 
 ## Install
 
@@ -109,6 +127,7 @@ Flip gives [Herdr](https://herdr.dev) windows a more useful row. You do not need
 | `Sources/HotKeys.swift` | The event tap that reads the keys |
 | `Sources/Switcher.swift` | What the switcher shows and what each key does |
 | `Sources/Panel.swift` | The floating panel and the list it draws |
+| `Sources/Pins.swift` | The pinned apps, and how Flip opens one that has no window |
 | `Sources/Windows.swift` | The window list, and the calls that bring a window to the front |
 | `Sources/Herdr.swift` | Herdr instances, agents and icons |
 | `Sources/Fuzzy.swift` | How Flip scores a typed filter against a row |

@@ -13,6 +13,7 @@ extension Item {
         self.icon = icon
         self.badge = badge
         self.badgeColor = badgeColor
+        pin = ""
         // The list view never reads the window. Any value will do.
         window = WindowRef(element: AXUIElementCreateSystemWide(), id: 0, app: .current, title: title, minimized: false)
     }
@@ -52,6 +53,7 @@ MainActor.assumeIsolated {
     let list = ListView()
     list.appearance = dark
     list.items = items
+    list.pinnedCount = 2
     list.selected = 1
 
     let canvas = NSSize(width: 960, height: 600)
