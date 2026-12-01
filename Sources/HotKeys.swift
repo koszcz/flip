@@ -79,6 +79,8 @@ final class HotKeys {
                       !CharacterSet.controlCharacters.contains(scalar) else { break }
                 if command && text.lowercased() == "q" {
                     switcher.quitSelectedApp()
+                } else if command && text.lowercased() == "p" {
+                    switcher.togglePinOfSelected()
                 } else if command, let digit = Int(text), (1...9).contains(digit) {
                     switcher.commit(at: digit - 1)
                 } else {

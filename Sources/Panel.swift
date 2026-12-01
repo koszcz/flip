@@ -1,6 +1,6 @@
 import AppKit
 
-/// One row in the switcher: a window.
+/// One row in the switcher: a window, or a pinned app that has no window.
 /// The app name is the main label. The window title comes second.
 /// A Herdr window shows its instance name ("emr", "hollow", "dot") as the window title,
 /// and the most pressing status of the agents in its folders.
@@ -10,12 +10,17 @@ struct Item {
     let icon: NSImage?
     let badge: String?
     let badgeColor: NSColor
-    let window: WindowRef
+    /// Nil for a pinned app that has no window. Choosing the row then opens the app.
+    let window: WindowRef?
+    /// What Command+P pins: the app, or the Herdr instance. Empty when the app cannot be pinned.
+    let pin: String
+    var pinned = false
 
     var searchText: String { "\(title) \(detail) \(badge ?? "")" }
 
     init(window: WindowRef, herdr: HerdrInstance?, agents: [Agent]) {
         self.window = window
+        pin = Pins.pin(window: window, herdr: herdr)
         icon = herdr.flatMap { Herdr.icon(named: $0.name) } ?? window.app.icon
         if let herdr {
             (title, detail) = Item.labels(app: "Herdr", window: herdr.name)
@@ -24,11 +29,42 @@ struct Item {
             (title, detail) = Item.labels(app: window.app.localizedName ?? "", window: window.title)
             badge = window.minimized ? "minimized" : (window.app.isHidden ? "hidden" : nil)
         }
+        badgeColor = Item.color(of: badge)
+    }
+
+    /// A row for a pinned app or Herdr instance that has no window.
+    /// Nil when the app is no longer installed.
+    init?(pin: String) {
+        guard let url = Pins.appURL(pin) else { return nil }
+        self.pin = pin
+        pinned = true
+        window = nil
+        let appIcon = NSWorkspace.shared.icon(forFile: url.path)
+        if let instance = Pins.herdrInstance(pin) {
+            let name = Herdr.displayName(instance: instance)
+            (title, detail) = Item.labels(app: "Herdr", window: name)
+            icon = Herdr.icon(named: name) ?? appIcon
+        } else {
+            let name = (FileManager.default.displayName(atPath: url.path) as NSString).deletingPathExtension
+            (title, detail) = Item.labels(app: name, window: "")
+            icon = appIcon
+        }
+        badge = Pins.isRunning(pin) ? "no windows" : "not running"
+        badgeColor = Item.color(of: badge)
+    }
+
+    /// Whether two rows show the same window, or the same pinned app without a window.
+    func isSame(as other: Item) -> Bool {
+        if let window, let otherWindow = other.window { return window.id == otherWindow.id }
+        return window == nil && other.window == nil && pin == other.pin
+    }
+
+    private static func color(of badge: String?) -> NSColor {
         switch badge {
-        case "blocked": badgeColor = .systemOrange
-        case "done": badgeColor = .systemGreen
-        case "working": badgeColor = .systemBlue
-        default: badgeColor = .secondaryLabelColor
+        case "blocked": .systemOrange
+        case "done": .systemGreen
+        case "working": .systemBlue
+        default: .secondaryLabelColor
         }
     }
 
@@ -100,6 +136,8 @@ final class ListView: NSView {
     var selected = 0 { didSet { scrollToSelection(); needsDisplay = true } }
     var query = "" { didSet { needsDisplay = true } }
     var sticky = false { didSet { needsDisplay = true } }
+    /// The number of pinned rows at the top. A line sets them apart from the rest.
+    var pinnedCount = 0 { didSet { needsDisplay = true } }
     var onClick: ((Int) -> Void)?
 
     private let rowHeight: CGFloat = 38
@@ -113,7 +151,27 @@ final class ListView: NSView {
 
     private var visibleRows: Int { max(1, min(items.count, maxRows)) }
 
-    var preferredHeight: CGFloat { headerHeight + CGFloat(visibleRows) * rowHeight + padding * 2 }
+    private let dividerHeight: CGFloat = 13
+
+    /// Whether the list has a divider: some rows are pinned and some are not.
+    private var hasDivider: Bool { pinnedCount > 0 && pinnedCount < items.count }
+
+    /// The visible row the divider sits above, or nil when it is scrolled out of view.
+    private var dividerRow: Int? {
+        let row = pinnedCount - top
+        return hasDivider && row > 0 && row < visibleRows ? row : nil
+    }
+
+    /// The panel keeps room for the divider while you scroll, so its height stays put.
+    var preferredHeight: CGFloat {
+        headerHeight + CGFloat(visibleRows) * rowHeight + (hasDivider ? dividerHeight : 0) + padding * 2
+    }
+
+    /// The top of a visible row. Rows below the divider move down to make room for it.
+    private func rowTop(_ row: Int) -> CGFloat {
+        let gap = dividerRow.map { row >= $0 ? dividerHeight : 0 } ?? 0
+        return headerHeight + padding + CGFloat(row) * rowHeight + gap
+    }
 
     private func scrollToSelection() {
         let rows = visibleRows
@@ -124,9 +182,10 @@ final class ListView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
-        let row = Int((point.y - headerHeight - padding) / rowHeight)
+        guard let row = (0..<visibleRows).first(where: { point.y >= rowTop($0) && point.y < rowTop($0) + rowHeight })
+        else { return }
         let index = top + row
-        guard point.y > headerHeight + padding, row >= 0, row < visibleRows, index < items.count else { return }
+        guard index < items.count else { return }
         onClick?(index)
     }
 
@@ -145,9 +204,15 @@ final class ListView: NSView {
         for row in 0..<visibleRows {
             let index = top + row
             guard index < items.count else { break }
-            let rect = NSRect(x: padding, y: headerHeight + padding + CGFloat(row) * rowHeight,
+            let rect = NSRect(x: padding, y: rowTop(row),
                               width: bounds.width - padding * 2, height: rowHeight)
             drawRow(items[index], number: index < 9 ? index + 1 : nil, in: rect, selected: index == selected)
+        }
+
+        if let row = dividerRow {
+            NSColor.white.withAlphaComponent(0.2).setFill()
+            NSRect(x: padding + 12, y: rowTop(row) - dividerHeight / 2 - 0.5,
+                   width: bounds.width - padding * 2 - 24, height: 1).fill()
         }
 
         if items.count > visibleRows {
@@ -158,8 +223,8 @@ final class ListView: NSView {
     }
 
     private func drawHeader() {
-        let hint = sticky ? "↩ switch   esc cancel" : "⌘1–9 pick   ⌘Q quit app   release ⌘ to switch"
-        let hintWidth: CGFloat = 300
+        let hint = sticky ? "↩ switch   esc cancel" : "⌘1–9 pick   ⌘P pin   ⌘Q quit app   release ⌘ to switch"
+        let hintWidth: CGFloat = 340
         draw(hint, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor,
              in: NSRect(x: bounds.width - hintWidth - 18, y: 16, width: hintWidth, height: 16), alignment: .right)
 

@@ -5,8 +5,9 @@ import AppKit
 /// Command+Tab opens it on the previous window. Tab and Shift+Tab move.
 /// Releasing Command switches. Typing a letter filters the list and keeps
 /// the switcher open after Command is released: then Return switches and
-/// Escape cancels. With Command held, Q quits the selected app and 1 to 9
-/// switch to the window at that position.
+/// Escape cancels. With Command held, Q quits the selected app, P pins or
+/// unpins it, and 1 to 9 switch to the row at that position.
+/// Pinned apps come first, so they keep their numbers.
 @MainActor
 final class Switcher {
     private(set) var isOpen = false
@@ -16,10 +17,12 @@ final class Switcher {
     private var agents: [Agent] = []
     private var all: [Item] = []
     private var shown: [Item] = []
+    private var pinnedCount = 0
 
     private var selected = 0
     private var query = ""
     private var sticky = false
+    private var reverse = false
     private var windowsLoaded = false
     private var commitWhenLoaded = false
     private var generation = 0
@@ -37,7 +40,9 @@ final class Switcher {
         query = ""
         windowsLoaded = false
         commitWhenLoaded = false
-        selected = reverse ? -1 : 1
+        self.reverse = reverse
+        // Until the windows load, this counts the Tab presses. See placeSelection.
+        selected = 0
         generation += 1
         let current = generation
 
@@ -57,6 +62,7 @@ final class Switcher {
                 self.herdr = herdr
                 self.windowsLoaded = true
                 self.rebuild()
+                self.placeSelection()
                 if self.commitWhenLoaded { self.commit() }
             }
         }
@@ -107,13 +113,31 @@ final class Switcher {
     /// Quits the selected window's app, as Command+Q does in the macOS switcher.
     /// The switcher stays open without that app's windows.
     func quitSelectedApp() {
-        guard windowsLoaded, shown.indices.contains(selected) else { return }
-        let app = shown[selected].window.app
+        guard windowsLoaded, shown.indices.contains(selected),
+              let app = shown[selected].window?.app else { return }
         app.terminate()
         windows.removeAll { $0.app.processIdentifier == app.processIdentifier }
         let keep = selected
         rebuild()
         selected = shown.isEmpty ? 0 : min(keep, shown.count - 1)
+        sync()
+    }
+
+    /// Pins the selected row's app, or unpins it. The selection stays on the same row.
+    func togglePinOfSelected() {
+        guard windowsLoaded, shown.indices.contains(selected) else { return }
+        let item = shown[selected]
+        guard !item.pin.isEmpty else {
+            NSSound.beep()
+            return
+        }
+        Pins.toggle(item.pin)
+        rebuild()
+        if let index = shown.firstIndex(where: { $0.isSame(as: item) }) {
+            selected = index
+        } else {
+            selected = min(selected, max(0, shown.count - 1))
+        }
         sync()
     }
 
@@ -128,7 +152,12 @@ final class Switcher {
         }
         let item = shown.indices.contains(selected) ? shown[selected] : nil
         close()
-        if let item { Windows.focus(item.window) }
+        guard let item else { return }
+        if let window = item.window {
+            Windows.focus(window)
+        } else {
+            Pins.open(item.pin)
+        }
     }
 
     private func close() {
@@ -142,9 +171,22 @@ final class Switcher {
         sync()
     }
 
-    /// Windows front to back. Herdr windows carry their agents' status.
+    /// Pinned apps first, in the order you pinned them, each with its front window.
+    /// Then the other windows, front to back. Herdr windows carry their agents' status.
     private func rebuild() {
-        all = windows.map { Item(window: $0, herdr: herdr[$0.app.processIdentifier], agents: agents) }
+        var rest = windows.map { Item(window: $0, herdr: herdr[$0.app.processIdentifier], agents: agents) }
+        var pinned: [Item] = []
+        for pin in Pins.all {
+            if let index = rest.firstIndex(where: { $0.pin == pin }) {
+                var item = rest.remove(at: index)
+                item.pinned = true
+                pinned.append(item)
+            } else if let item = Item(pin: pin) {
+                pinned.append(item)
+            }
+        }
+        all = pinned + rest
+        pinnedCount = pinned.count
         if query.isEmpty {
             shown = all
             normalize()
@@ -167,6 +209,26 @@ final class Switcher {
         sync()
     }
 
+    /// Puts the selection on the window you used before this one, as Command+Tab does,
+    /// or on the last row for Command+Shift+Tab. Then it moves by the Tab presses
+    /// that came before the windows loaded.
+    private func placeSelection() {
+        guard query.isEmpty else { return }
+        let steps = selected
+        var start = 0
+        if reverse {
+            start = shown.count - 1
+        } else if let current = windows.first {
+            let previous = windows.count > 1 ? windows[1].id : nil
+            start = shown.firstIndex { $0.window?.id == previous }
+                ?? shown.firstIndex { $0.window?.id != current.id }
+                ?? 0
+        }
+        selected = start + steps
+        normalize()
+        sync()
+    }
+
     private func normalize() {
         let count = shown.count
         selected = count == 0 ? 0 : ((selected % count) + count) % count
@@ -177,6 +239,7 @@ final class Switcher {
         list.items = shown
         list.query = query
         list.sticky = sticky
+        list.pinnedCount = query.isEmpty ? pinnedCount : 0
         list.selected = shown.isEmpty ? 0 : max(0, min(selected, shown.count - 1))
         panel.fitHeight()
     }

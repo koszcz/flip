@@ -11,6 +11,8 @@ struct Agent: Decodable {
 
 /// One Herdr window: an instance with its own home folder, such as ~/.config/herdr-app-emr.
 struct HerdrInstance {
+    /// Its folder name without "herdr-app-" ("emr", "far-hollow", "dotfiles"), or "herdr" for the default one.
+    let id: String
     /// The shell alias that opens it ("emr", "hollow", "dot"), else its folder name.
     let name: String
     /// The folders its spaces list, from folders.json. Empty means it lists everything.
@@ -76,12 +78,28 @@ enum Herdr {
         }
         let folderName = (home as NSString).lastPathComponent
         let instanceName = folderName.hasPrefix("herdr-app-") ? String(folderName.dropFirst("herdr-app-".count)) : "herdr"
-        let instance = HerdrInstance(name: aliases()[instanceName] ?? instanceName, folders: folders(home: home))
+        let instance = HerdrInstance(id: instanceName, name: displayName(instance: instanceName),
+                                     folders: folders(home: home))
 
         lock.lock()
         cache[pid] = instance
         lock.unlock()
         return instance
+    }
+
+    /// The name a row shows for the instance: its alias, else its id.
+    static func displayName(instance id: String) -> String {
+        aliases()[id] ?? id
+    }
+
+    /// Opens the instance's window with `herdr-instance <id>`, or opens Herdr
+    /// for the default instance or when that command is missing.
+    static func open(instance id: String) {
+        let command = Shell.home + "/.local/bin/herdr-instance"
+        if id != "herdr", Shell.launch(command, [id]) { return }
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration())
+        }
     }
 
     /// Instance name to alias, from lines like `alias dot="herdr-instance dotfiles"` in ~/.zshrc.
