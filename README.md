@@ -21,7 +21,7 @@ Hold Command and press Tab to open the switcher. Keep Command down while you use
 | Release Command | Switches to the selected window |
 | 1 to 9 | Switches to the window with that number |
 | P | Pins the selected app, or unpins it. See [Pin apps](#pin-apps) |
-| Q | Quits the selected window's app and keeps the switcher open |
+| Q, then Q again | Quits the selected window's app and keeps the switcher open. The first Q asks you to confirm. Press Q again within 2 seconds to quit |
 | Escape | Closes the switcher without switching |
 
 You can also click a row to switch to it.

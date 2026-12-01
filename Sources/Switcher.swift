@@ -5,7 +5,7 @@ import AppKit
 /// Command+Tab opens it on the previous window. Tab and Shift+Tab move.
 /// Releasing Command switches. Typing a letter filters the list and keeps
 /// the switcher open after Command is released: then Return switches and
-/// Escape cancels. With Command held, Q quits the selected app, P pins or
+/// Escape cancels. With Command held, Q twice quits the selected app, P pins or
 /// unpins it, and 1 to 9 switch to the row at that position.
 /// Pinned apps come first, so they keep their numbers.
 @MainActor
@@ -26,6 +26,9 @@ final class Switcher {
     private var windowsLoaded = false
     private var commitWhenLoaded = false
     private var generation = 0
+    /// The app that the next Command+Q quits. The first press only sets it.
+    private var quitPending: pid_t?
+    private var quitGeneration = 0
 
     init() {
         panel.list.onClick = { [weak self] index in
@@ -110,11 +113,24 @@ final class Switcher {
         commit()
     }
 
-    /// Quits the selected window's app, as Command+Q does in the macOS switcher.
-    /// The switcher stays open without that app's windows.
+    /// The first Command+Q asks to confirm on the selected row. A second Command+Q
+    /// within two seconds quits that app. The switcher stays open without its windows.
     func quitSelectedApp() {
         guard windowsLoaded, shown.indices.contains(selected),
               let app = shown[selected].window?.app else { return }
+        guard quitPending == app.processIdentifier else {
+            quitPending = app.processIdentifier
+            quitGeneration += 1
+            let current = quitGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                guard let self, self.quitGeneration == current else { return }
+                self.quitPending = nil
+                self.sync()
+            }
+            sync()
+            return
+        }
+        quitPending = nil
         app.terminate()
         windows.removeAll { $0.app.processIdentifier == app.processIdentifier }
         let keep = selected
@@ -162,6 +178,7 @@ final class Switcher {
 
     private func close() {
         isOpen = false
+        quitPending = nil
         generation += 1
         panel.orderOut(nil)
     }
@@ -236,6 +253,10 @@ final class Switcher {
 
     private func sync() {
         let list = panel.list
+        // Moving to another app's row cancels a pending quit.
+        let selectedApp = shown.indices.contains(selected) ? shown[selected].window?.app.processIdentifier : nil
+        if quitPending != selectedApp { quitPending = nil }
+        list.confirmQuit = quitPending != nil
         list.items = shown
         list.query = query
         list.sticky = sticky

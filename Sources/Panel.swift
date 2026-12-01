@@ -138,6 +138,8 @@ final class ListView: NSView {
     var sticky = false { didSet { needsDisplay = true } }
     /// The number of pinned rows at the top. A line sets them apart from the rest.
     var pinnedCount = 0 { didSet { needsDisplay = true } }
+    /// Whether the selected row asks you to press Command+Q again to quit its app.
+    var confirmQuit = false { didSet { needsDisplay = true } }
     var onClick: ((Int) -> Void)?
 
     private let rowHeight: CGFloat = 38
@@ -223,7 +225,7 @@ final class ListView: NSView {
     }
 
     private func drawHeader() {
-        let hint = sticky ? "↩ switch   esc cancel" : "⌘1–9 pick   ⌘P pin   ⌘Q quit app   release ⌘ to switch"
+        let hint = sticky ? "↩ switch   esc cancel" : "⌘1–9 pick   ⌘P pin   ⌘Q ⌘Q quit app   release ⌘ to switch"
         let hintWidth: CGFloat = 340
         draw(hint, font: .systemFont(ofSize: 11), color: .tertiaryLabelColor,
              in: NSRect(x: bounds.width - hintWidth - 18, y: 16, width: hintWidth, height: 16), alignment: .right)
@@ -265,11 +267,14 @@ final class ListView: NSView {
             right -= detailWidth + 10
         }
 
-        if let badge = item.badge {
+        let confirm = selected && confirmQuit
+        if let badge = confirm ? "⌘Q again to quit" : item.badge {
             let font = NSFont.systemFont(ofSize: 11, weight: .semibold)
             let width = measure(badge, font: font) + 14
             let pill = NSRect(x: right - width, y: rect.midY - 9, width: width, height: 18)
-            (selected ? NSColor.white.withAlphaComponent(0.25) : item.badgeColor.withAlphaComponent(0.22)).setFill()
+            let fill: NSColor = confirm ? .systemRed
+                : selected ? .white.withAlphaComponent(0.25) : item.badgeColor.withAlphaComponent(0.22)
+            fill.setFill()
             NSBezierPath(roundedRect: pill, xRadius: 9, yRadius: 9).fill()
             draw(badge, font: font, color: selected ? .white : item.badgeColor,
                  in: pill.insetBy(dx: 7, dy: 2), alignment: .center)
