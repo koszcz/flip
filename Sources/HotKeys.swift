@@ -78,7 +78,10 @@ final class HotKeys {
                       let scalar = text.unicodeScalars.first,
                       !CharacterSet.controlCharacters.contains(scalar) else { break }
                 if command && text.lowercased() == "q" {
-                    switcher.quitSelectedApp()
+                    // Holding Q must not confirm its own quit.
+                    if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 {
+                        switcher.quitSelectedApp()
+                    }
                 } else if command && text.lowercased() == "p" {
                     switcher.togglePinOfSelected()
                 } else if command, let digit = Int(text), (1...9).contains(digit) {
