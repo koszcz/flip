@@ -70,8 +70,12 @@ enum Private {
             if Date() > deadline { return (found, false) }
             withUnsafeBytes(of: elementID) { token.replaceSubrange(12..<20, with: $0) }
             guard let element = createWithToken(token as CFData)?.takeRetainedValue() else { continue }
+            // A window's buttons and other parts carry its number too, and some apps,
+            // such as Spotify, number one of them before the window itself.
             let id = windowID(element)
-            if missing.remove(id) != nil { found.append(element) }
+            guard missing.contains(id), axValue(element, kAXRoleAttribute) == kAXWindowRole as String else { continue }
+            missing.remove(id)
+            found.append(element)
         }
         return (found, true)
     }
