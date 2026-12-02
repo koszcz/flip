@@ -18,8 +18,14 @@ enum Shell {
         return true
     }
 
+    /// Flip's own environment, without Claude Code's variables and with a fixed PATH.
+    /// When a Claude Code session starts Flip, Flip inherits that session's variables.
+    /// A Herdr window that Flip opens would pass them on, and Claude Code in that
+    /// window would then think it is a sub-session and save no transcript.
     private static func environment() -> [String: String] {
-        var environment = ProcessInfo.processInfo.environment
+        var environment = ProcessInfo.processInfo.environment.filter { key, _ in
+            !key.hasPrefix("CLAUDE")
+        }
         environment["PATH"] = "\(home)/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         return environment
     }
